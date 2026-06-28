@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+  <meta name="description" content="TrafficSense — Real-time GPS telemetry dashboard with predictive traffic analytics, inspired by Google Earth Engine." />
+  <title>TrafficSense — GIS Telemetry Dashboard</title>
+
+  <link href="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.min.css" rel="stylesheet" />
+  <script src="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.min.js"></script>
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@turf/turf@7/turf.min.js"></script>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+
+<!-- ═══ TOP TOOLBAR ═══ -->
+<header id="toolbar">
+  <div class="tb-left">
+    <button class="tb-btn active" id="btnToggleLeft" title="Toggle Layers Panel" onclick="toggleLeftPanel()">
+      <svg width="14" height="14" viewBox="0 0 14 14" fill="none"><rect x="1" y="2" width="4" height="10" rx="1" stroke="currentColor" stroke-width="1.4"/><rect x="7" y="2" width="6" height="10" rx="1" stroke="currentColor" stroke-width="1.4"/></svg>
+    </button>
+    <div class="tb-brand">
+      <span class="tb-brand-icon">⬡</span>
+      <span class="tb-brand-name">TrafficSense</span>
+      <span class="tb-brand-tag">GIS Dashboard</span>
+    </div>
+    <div class="tb-sep"></div>
+    <div class="tb-pills">
+      <span class="tb-pill green"><span class="pill-dot green"></span><span id="cntGreen">0</span> Clear</span>
+      <span class="tb-pill yellow"><span class="pill-dot yellow"></span><span id="cntYellow">0</span> Moderate</span>
+      <span class="tb-pill red"><span class="pill-dot red"></span><span id="cntRed">0</span> Congested</span>
+    </div>
+  </div>
+  <div class="tb-center">
+    <div class="view-toggle">
+      <button class="vt-btn active" id="btn2d" onclick="setView('2d')">2D</button>
+      <button class="vt-btn" id="btn3d" onclick="setView('3d')">3D</button>
+    </div>
+  </div>
+  <div class="tb-right">
+    <span class="tb-clock" id="clock">--:--:--</span>
+    <div class="conn-badge" id="connBadge">
+      <span class="conn-dot" id="connDot"></span>
+      <span id="connText">Connecting…</span>
+    </div>
+    <div class="tb-theme" id="themeToggle" onclick="toggleTheme()" title="Toggle Theme">
+      <span id="themeIcon">🌙</span>
+    </div>
+    <div class="tb-loc" id="tbLocation" title="Current Location">
+      <span>📍</span><span id="tbLocText">--</span>
+    </div>
+    <div class="tb-temp" id="tbTemp" title="Local Weather">
+      <span id="tbTempText">--°C ☀️</span>
+    </div>
+    <div class="tb-sep"></div>
+    <button class="tb-btn" id="btnHeatmap" title="Toggle Heatmap" onclick="toggleHeatmap()">
+      <svg width="14" height="14" viewBox="0 0 14 14" fill="none"><circle cx="7" cy="7" r="5" stroke="currentColor" stroke-width="1.4"/><circle cx="7" cy="7" r="2" fill="currentColor"/></svg>
+    </button>
+    <button class="tb-btn" title="Fit All Nodes" onclick="fitAll()">
+      <svg width="14" height="14" viewBox="0 0 14 14" fill="none"><rect x="2" y="2" width="10" height="10" rx="1.5" stroke="currentColor" stroke-width="1.4"/><line x1="7" y1="4" x2="7" y2="10" stroke="currentColor" stroke-width="1.2"/><line x1="4" y1="7" x2="10" y2="7" stroke="currentColor" stroke-width="1.2"/></svg>
+    </button>
+    <button class="tb-btn active" id="btnToggleRight" title="Toggle Console Panel" onclick="toggleRightPanel()">
+      <svg width="14" height="14" viewBox="0 0 14 14" fill="none"><rect x="1" y="2" width="6" height="10" rx="1" stroke="currentColor" stroke-width="1.4"/><rect x="9" y="2" width="4" height="10" rx="1" stroke="currentColor" stroke-width="1.4"/></svg>
+    </button>
+  </div>
+</header>
+
+<!-- ═══ MAIN 3-PANEL LAYOUT ═══ -->
+<div id="app-body">
+
+  <!-- ═══ LEFT PANEL: Layers & Controls ═══ -->
+  <aside id="left-panel">
+
+    <!-- GPS SENSOR -->
+    <section class="lp-section">
+      <div class="lp-header open" onclick="toggleSection(this)">
+        <span class="lp-header-label">GPS Sensor</span>
+        <span class="lp-chev">▾</span>
+      </div>
+      <div class="lp-body open">
+        <div class="gps-status-bar" id="gpsStatusBar">
+          <span class="gps-status-dot" id="gpsStatusDot"></span>
+          <span id="gpsStatusText">Awaiting GPS data…</span>
+        </div>
+        <div class="gps-readout">
+          <div class="gps-cell"><div class="gps-val" id="gpsLat">—</div><div class="gps-lbl">Latitude</div></div>
+          <div class="gps-cell"><div class="gps-val" id="gpsLng">—</div><div class="gps-lbl">Longitude</div></div>
+          <div class="gps-cell"><div class="gps-val" id="gpsSpd">—</div><div class="gps-lbl">km/h</div></div>
+          <div class="gps-cell"><div class="gps-val" id="gpsSat">—</div><div class="gps-lbl">Satellites</div></div>
+        </div>
+        <button class="btn-primary" onclick="followGps()">Follow Live Location</button>
+
+        <div class="serial-block">
+          <div class="serial-title">Arduino Serial Link</div>
+          <select id="serialPortSelect" class="panel-select" style="width: 100%; margin-bottom: 6px;">
+            <option value="">Scan ports to select...</option>
+          </select>
+          <div class="serial-row">
+            <button class="btn-primary btn-sm-full" id="btnWebSerialConnect" onclick="connectWebSerial()">Connect</button>
+            <button class="btn-outline btn-sm-full" id="btnWebSerialDisconnect" onclick="disconnectWebSerial()" style="display:none">Disconnect</button>
+          </div>
+          <div class="serial-status" id="serialStatusText">Serial: Disconnected</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- LAYER CONTROLS -->
+    <section class="lp-section">
+      <div class="lp-header open" onclick="toggleSection(this)">
+        <span class="lp-header-label">Map Layers</span>
+        <span class="lp-chev">▾</span>
+      </div>
+      <div class="lp-body open">
+        <label class="layer-row"><input type="checkbox" checked onchange="toggleLayer('dots', this.checked)"><span>Traffic Nodes</span></label>
+        <label class="layer-row"><input type="checkbox" checked onchange="toggleLayer('gps-dot', this.checked)"><span>Live GPS Marker</span></label>
+        <label class="layer-row"><input type="checkbox" checked onchange="toggleLayer('route-line', this.checked)"><span>Route Path</span></label>
+        <label class="layer-row"><input type="checkbox" checked onchange="toggleLayer('gps-trail-line', this.checked)"><span>GPS Trail</span></label>
+      </div>
+    </section>
+
+    <!-- NAVIGATION (Moved to Floating Card over Map) -->
+
+    <!-- EDGE NODES LIST -->
+    <section class="lp-section lp-grow">
+      <div class="lp-header open" onclick="toggleSection(this)">
+        <span class="lp-header-label">Edge Nodes <span class="node-count" id="nodeCount">0</span></span>
+        <span class="lp-chev">▾</span>
+      </div>
+      <div class="lp-body open" style="padding:0">
+        <div class="node-list" id="nodeList">
+          <div class="node-empty">Awaiting node data…</div>
+        </div>
+      </div>
+    </section>
+
+  </aside>
+
+  <!-- ═══ CENTER: MAP ═══ -->
+  <main id="map-container">
+    <div id="map"></div>
+        
+    <!-- Google Maps Style Search Card -->
+    <div id="searchCard" class="search-card">
+      <div class="sc-modes">
+        <button class="sc-mode active" onclick="setActiveMode('driving')" id="scModeDriving">
+          <span class="sc-mode-icon">🚗</span>
+          <span class="sc-mode-eta" id="scEtaDriveBadge">-- min</span>
+        </button>
+        <button class="sc-mode" onclick="setActiveMode('walking')" id="scModeWalking">
+          <span class="sc-mode-icon">🚶</span>
+          <span class="sc-mode-eta" id="scEtaWalkBadge">-- min</span>
+        </button>
+        <button class="sc-mode" onclick="setActiveMode('cycling')" id="scModeCycling">
+          <span class="sc-mode-icon">🚲</span>
+          <span class="sc-mode-eta" id="scEtaCycleBadge">-- min</span>
+        </button>
+      </div>
+      <div class="sc-inputs">
+        <div class="sc-input-wrapper">
+          <div class="sc-input-row" style="position:relative;">
+            <span class="sc-icon start">○</span>
+            <input type="text" id="searchInputFrom" placeholder="Choose starting point..." oninput="handleAutocomplete(this, 'fromList')">
+            <div id="fromList" class="sc-autocomplete-dropdown"></div>
+            <button class="sc-btn" onclick="useGpsOrigin()" title="Use GPS Origin">📍</button>
+          </div>
+          <div class="sc-input-row" style="position:relative;">
+            <span class="sc-icon end">●</span>
+            <input type="text" id="searchInputTo" placeholder="Choose destination..." oninput="handleAutocomplete(this, 'toList')">
+            <div id="toList" class="sc-autocomplete-dropdown"></div>
+            <button class="sc-btn search" onclick="performSearch()">🔍</button>
+          </div>
+          <button class="sc-btn swap-btn" onclick="swapInputs()" title="Swap">⇅</button>
+        </div>
+      </div>
+      <div id="scResults" class="sc-results hidden">
+        <div class="sc-route-info" style="display:flex; align-items: baseline;">
+          <div class="sc-time" id="scTime">— min</div>
+          <div class="sc-dist" id="scDist">— km</div>
+        </div>
+        <div id="scAvoided" class="sc-avoided hidden"></div>
+        <div class="sc-instructions">
+          <div class="sc-inst-header" onclick="toggleInstructions()">
+            <span>Turn-by-turn instructions</span>
+            <span class="sc-chev" id="scInstChev">▼</span>
+          </div>
+          <div class="sc-inst-body" id="scInstBody" style="display:none">
+            <div id="navSteps"></div>
+          </div>
+        </div>
+        <div class="sc-actions">
+          <button class="sc-start-nav" onclick="startNavigation()">Start Navigation</button>
+          <button class="sc-clear" onclick="clearRoute()">✕ Clear Route</button>
+        </div>
+      </div>
+    </div>
+    
+    <!-- Info Card Container -->
+    <div id="infoCardContainer" class="info-card-container" style="display:none"></div>
+
+    <div id="viewBadge" class="view-badge hidden">3D Terrain Active</div>
+    <div class="map-controls">
+      <button class="mc-btn tile-btn" id="btnTileToggle" title="Toggle Map Style" onclick="toggleMapTile()">🗺️</button>
+      <button class="mc-btn" title="Reset North" onclick="map.resetNorth()">⌖</button>
+      <button class="mc-btn" title="Zoom In" onclick="map.zoomIn()">+</button>
+      <button class="mc-btn" title="Zoom Out" onclick="map.zoomOut()">−</button>
+      <button class="mc-btn mc-gap" title="Fit All" onclick="fitAll()">⊡</button>
+    </div>
+  </main>
+
+  <!-- ═══ RIGHT PANEL: Console / Inspector ═══ -->
+  <aside id="right-panel">
+
+    <!-- LIVE TELEMETRY CONSOLE -->
+    <section class="rp-section">
+      <div class="rp-header open" onclick="toggleSection(this)">
+        <span class="rp-header-label">Console — Live Telemetry</span>
+        <span class="lp-chev">▾</span>
+      </div>
+      <div class="rp-body open">
+        <div class="console-stream" id="consoleStream">
+          <div class="cs-row"><span class="cs-key">Current Location:</span><span class="cs-val" id="csLoc">—, —</span></div>
+          <div class="cs-row"><span class="cs-key">Ground Speed:</span><span class="cs-val" id="csSpd">— km/h</span></div>
+          <div class="cs-row"><span class="cs-key">Device Status:</span><span class="cs-val" id="csStatus">Disconnected</span></div>
+          <div class="cs-row"><span class="cs-key">Satellites:</span><span class="cs-val" id="csSats">—</span></div>
+          <div class="cs-row"><span class="cs-key">Traffic Prediction:</span><span class="cs-val" id="csPredict">—</span></div>
+          <div class="cs-row"><span class="cs-key">ETA:</span><span class="cs-val" id="csEta">—</span></div>
+        </div>
+        <div class="log-filters" id="logFilters">
+          <button class="log-filter-btn active" onclick="setLogFilter('ALL')">ALL</button>
+          <button class="log-filter-btn" onclick="setLogFilter('GPS')">GPS</button>
+          <button class="log-filter-btn" onclick="setLogFilter('NAV')">NAV</button>
+          <button class="log-filter-btn" onclick="setLogFilter('SYS')">SYS</button>
+          <button class="log-filter-btn" onclick="setLogFilter('WARN')">WARN</button>
+          <button class="log-filter-btn" onclick="setLogFilter('ERR')">ERR</button>
+        </div>
+        <div class="console-log" id="consoleLog">
+          <div class="cl-entry sys log-entry" data-type="SYS">[SYS] Dashboard initialized. Awaiting telemetry stream…</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- DRNN TRAFFIC INTELLIGENCE PANEL -->
+    <section class="rp-section">
+      <div class="rp-header open" onclick="toggleSection(this)">
+        <span class="rp-header-label">🧠 DRNN Traffic Intelligence</span>
+        <span class="lp-chev">▾</span>
+      </div>
+      <div class="rp-body open">
+        <div class="drnn-panel" id="drnnPanel">
+          <div class="drnn-row"><span>Pattern Class:</span><span class="drnn-val" id="drnnClass">—</span></div>
+          <div class="drnn-row"><span>Confidence:</span><span class="drnn-val" id="drnnConf">—</span></div>
+          <div class="drnn-row"><span>Rush Hour Risk:</span><span class="drnn-val" id="drnnRisk">—</span></div>
+          <div class="drnn-row"><span>ETA Multiplier:</span><span class="drnn-val" id="drnnMult">—</span></div>
+          <div class="drnn-divider"></div>
+          <div style="margin-bottom:4px">── Temporal Pattern ──</div>
+          <div class="drnn-row"><span>Peak Hours:</span><span>08:00–10:00<br>17:30–19:30</span></div>
+          <div class="drnn-row"><span>Current Load:</span><span id="drnnLoad">░░░░░░░░░░ 0%</span></div>
+          <div class="drnn-divider"></div>
+          <div style="margin-bottom:4px">SoftMax Class Probabilities:</div>
+          <div class="drnn-prob-row" id="drnnProbFree"><span>Free Flow</span><span class="drnn-val green" id="drnnProbFreeVal">░░░░░░░░░░ 0%</span></div>
+          <div class="drnn-prob-row" id="drnnProbMod"><span>Moderate</span><span class="drnn-val yellow" id="drnnProbModVal">░░░░░░░░░░ 0%</span></div>
+          <div class="drnn-prob-row" id="drnnProbCong"><span>Congested</span><span class="drnn-val red" id="drnnProbCongVal">░░░░░░░░░░ 0%</span></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TRAFFIC LEGEND -->
+    <section class="rp-section">
+      <div class="rp-header open" onclick="toggleSection(this)">
+        <span class="rp-header-label">Legend</span>
+        <span class="lp-chev">▾</span>
+      </div>
+      <div class="rp-body open">
+        <div class="legend">
+          <div class="legend-row"><span class="legend-swatch" style="background:#34a853"></span><span class="legend-label">Clear Flow</span><span class="legend-range">&gt;40 km/h</span></div>
+          <div class="legend-row"><span class="legend-swatch" style="background:#fbbc04"></span><span class="legend-label">Moderate</span><span class="legend-range">15–40</span></div>
+          <div class="legend-row"><span class="legend-swatch" style="background:#ea4335"></span><span class="legend-label">Congested</span><span class="legend-range">&lt;15 km/h</span></div>
+          <div class="legend-row"><span class="legend-swatch route"></span><span class="legend-label">Safe Route</span><span class="legend-range">A → B</span></div>
+          <div class="legend-row"><span class="legend-swatch gps-marker"></span><span class="legend-label">Live GPS</span><span class="legend-range">Arduino</span></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- CLEARANCE PREDICTIONS -->
+    <section class="rp-section">
+      <div class="rp-header open" onclick="toggleSection(this)">
+        <span class="rp-header-label warn">Clearance Predictions</span>
+        <span class="lp-chev">▾</span>
+      </div>
+      <div class="rp-body open">
+        <div id="predictionsList">
+          <div class="pred-empty">All clear ✓</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- NETWORK STATS -->
+    <section class="rp-section">
+      <div class="rp-header open" onclick="toggleSection(this)">
+        <span class="rp-header-label">Network Overview</span>
+        <span class="lp-chev">▾</span>
+      </div>
+      <div class="rp-body open">
+        <div class="net-gauge">
+          <div class="ng-val" id="avgSpeed">—</div>
+          <div class="ng-unit">km/h avg</div>
+          <div class="ng-label" id="avgLabel">—</div>
+        </div>
+        <div class="density-bars">
+          <div class="db-col"><div class="db-val" id="barValG">0</div><div class="db-bar" id="barG" style="height:4px;background:#34a853"></div><div class="db-lbl">Clear</div></div>
+          <div class="db-col"><div class="db-val" id="barValY">0</div><div class="db-bar" id="barY" style="height:4px;background:#fbbc04"></div><div class="db-lbl">Moderate</div></div>
+          <div class="db-col"><div class="db-val" id="barValR">0</div><div class="db-bar" id="barR" style="height:4px;background:#ea4335"></div><div class="db-lbl">Congested</div></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SYSTEM -->
+    <section class="rp-section">
+      <div class="rp-header" onclick="toggleSection(this)">
+        <span class="rp-header-label">System Info</span>
+        <span class="lp-chev">▾</span>
+      </div>
+      <div class="rp-body">
+        <div class="sys-info">
+          <div><b>Hardware:</b> Arduino Uno + NEO-6M GPS</div>
+          <div><b>Backend:</b> Node.js + Express + Socket.IO</div>
+          <div><b>Frontend:</b> MapLibre GL JS</div>
+          <div><b>Algorithm:</b> EWMA Density + A* Routing</div>
+          <div class="sys-sub">Live GPS Navigation · Delhi NCR</div>
+        </div>
+      </div>
+    </section>
+
+  </aside>
+
+</div>
+
+<!-- STATUS BAR -->
+<footer id="statusbar">
+  <span><span id="sbNodes">0 nodes</span></span>
+  <span class="sb-sep"></span>
+  <span id="sbCoords">Lat: — Lng: —</span>
+  <span class="sb-sep"></span>
+  <span>Zoom: <span id="sbZoom">—</span></span>
+  <span class="sb-sep"></span>
+  <span id="sbView">2D</span>
+  <span class="sb-grow"></span>
+  <span id="sbTime">—</span>
+  <span class="sb-sep"></span>
+  <span>TrafficSense v4 | GIS Dashboard</span>
+</footer>
+
+<!-- TOAST -->
+<div id="toast"></div>
+
+<script src="app.js"></script>
+</body>
+</html>
